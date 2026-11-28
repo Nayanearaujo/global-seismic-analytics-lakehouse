@@ -2,17 +2,17 @@
 # MAGIC %md
 # MAGIC # 03_silver · da Bronze para a Silver, as duas fontes no mesmo contrato
 # MAGIC
-# MAGIC **Lakehouse Sísmico · aula 3 de 4**
+# MAGIC **Normalização e carga incremental de eventos sísmicos**
 # MAGIC
 # MAGIC | | |
 # MAGIC |---|---|
-# MAGIC | **Parâmetros** | `fonte` (`usgs` ou `emsc`) · `simular_revisao` (`nao` ou `sim`, só na aula, só com `usgs`) |
+# MAGIC | **Parâmetros** | `fonte` (`usgs` ou `emsc`) · `simular_revisao` (`nao` ou `sim`, simulação disponível para `usgs`) |
 # MAGIC | **Entra** | `sismos.bronze.terremotos_raw ou sismos.bronze.emsc_raw` · 1 linha = 1 resposta da API |
 # MAGIC | **Sai** | `sismos.silver.eventos` · 1 linha = 1 evento de uma fonte, na versão mais nova |
 # MAGIC | **Chave** | `(fonte, id)` |
 # MAGIC | **Regra** | rodar de novo não insere nem atualiza nada: a 2ª execução mexe em **zero linhas** |
 # MAGIC
-# MAGIC As quatro promessas da Silver:
+# MAGIC Contrato da camada Silver.
 # MAGIC 1. **Grão.** Uma linha por evento: o array `features` vira linhas.
 # MAGIC 2. **Tipo.** Cada fonte manda datas, nomes e códigos do seu jeito. A Silver traduz as duas para **um** contrato:
 # MAGIC    mesmos nomes, mesmos tipos, mesmo vocabulário.
@@ -34,7 +34,7 @@
 # MAGIC - `fonte` faz parte da chave. O mesmo terremoto tem um `id` em cada catálogo, e nada garante que dois catálogos
 # MAGIC   nunca usem o mesmo `id` para eventos diferentes. A chave é **o par**.
 # MAGIC - `PRIMARY KEY` no Unity Catalog é **informativa**: documenta a chave, mas não impede duplicata. Quem impede é o `MERGE`.
-# MAGIC - `delta.enableChangeDataFeed` faz o Delta guardar o antes e o depois de cada linha alterada. Fica ligado desde já: é ele que vai medir, na aula 4, quanto a primeira estimativa erra.
+# MAGIC - `delta.enableChangeDataFeed` faz o Delta guardar o antes e o depois de cada linha alterada. O histórico permite comparar as estimativas de magnitude antes e depois de uma revisão.
 # MAGIC - `IF NOT EXISTS`: rodar de novo não muda nada.
 
 # COMMAND ----------
@@ -226,7 +226,7 @@ display(eventos.where("profundidade_km < 0")
 # MAGIC O `MERGE` exige que cada linha da Silver case com **no máximo uma** linha da origem. Se o mesmo `id` vier duas
 # MAGIC vezes, ele falha com `DELTA_MULTIPLE_SOURCE_ROW_MATCHING_TARGET_ROW_IN_MERGE`: não sabe qual das duas gravar.
 # MAGIC
-# MAGIC Hoje a Bronze não tem `id` repetido. Na aula 4 vai ter: cada carga incremental grava um arquivo novo com as
+# MAGIC Cargas incrementais podem gravar arquivos novos com as
 # MAGIC revisões, e o mesmo evento passa a aparecer em mais de uma linha da Bronze. A janela abaixo fica com a versão de
 # MAGIC `atualizado_em` mais recente de cada `(fonte, id)`.
 
@@ -281,7 +281,7 @@ display(merge_eventos(origem))
 # MAGIC %md
 # MAGIC Na primeira execução de cada fonte: todas as linhas inseridas, nenhuma atualizada.
 # MAGIC
-# MAGIC ## 6 · O momento da aula
+# MAGIC ## 6 · Verificar a idempotência da carga
 # MAGIC Rode a célula do `MERGE` **de novo**. Esperado: `num_affected_rows = 0`. Todos os `(fonte, id)` casam, mas
 # MAGIC nenhum chegou com `atualizado_em` mais novo. Nada é inserido, nada é reescrito.
 # MAGIC
@@ -291,8 +291,8 @@ display(merge_eventos(origem))
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 7 · Uma revisão chegando (só na aula: `fonte = usgs` e `simular_revisao = sim`)
-# MAGIC As fontes revisam eventos o tempo todo, mas não dá para esperar um acontecer durante a aula. Então vamos simular:
+# MAGIC ## 7 · Validar uma revisão com Change Data Feed ( `fonte = usgs` e `simular_revisao = sim`)
+# MAGIC O teste usa uma revisão simulada para verificar como o MERGE trata uma atualização de magnitude.
 # MAGIC o terremoto de Kamchatka chega no USGS com magnitude **8,9** e revisado agora. Antes, anotamos a versão atual
 # MAGIC da tabela, para desfazer no fim.
 
@@ -347,7 +347,7 @@ if SIMULAR:
 # MAGIC `MERGE` não deixa o passado sobrescrever o presente. Reler a fonte não desfaz revisão.
 # MAGIC
 # MAGIC ## 8 · Desfazer a simulação
-# MAGIC A revisão era de mentira, então a tabela volta para a versão anotada. `RESTORE` cria uma versão **nova** com o
+# MAGIC Ao fim da simulação, a tabela volta para a versão registrada antes do teste. `RESTORE` cria uma versão **nova** com o
 # MAGIC conteúdo antigo: o histórico guarda até o desfazer.
 
 # COMMAND ----------

@@ -1,0 +1,11 @@
+# Databricks Asset Bundles local state
+.databricks/
+
+# Editor
+.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.env

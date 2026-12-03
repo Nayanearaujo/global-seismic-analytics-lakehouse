@@ -7,7 +7,7 @@ O ano de 2025 é extraído em 12 janelas mensais UTC com magnitude mínima de 2,
 | USGS | `geojson` | `terremotos/ano=2025/mes=MM.geojson` | `terremotos_raw` |
 | EMSC | `json` | `emsc/ano=2025/mes=MM.geojson` | `emsc_raw` |
 
-1. No Databricks, crie o catálogo `sismos`, o schema `bronze` e os volumes `landing` e `checkpoints` executando a parte 2 do [SQL de setup](../notebooks/00_setup_and_delta_fundamentals.sql).
+1. No Databricks, crie o catálogo `sismos`, o schema `bronze` e os volumes `landing` e `checkpoints` executando a parte 2 do [SQL de setup](../src/00_setup_and_delta_fundamentals.sql).
 2. Execute `01_extract_usgs_landing.py` para cada fonte pelo widget `fonte`, com `ano=2025`. O notebook compara o `/count` com o número de eventos do `/query` em cada mês usando os mesmos filtros e encerra com erro se algum mês falhar. As janelas terminam no último milissegundo do mês para respeitar o limite inclusivo documentado pelo USGS. O código preserva os arquivos existentes e sinaliza revisões que alterem o conteúdo já publicado.
 3. Execute `02_bronze_autoloader.py` para cada fonte. Cada execução processa os arquivos disponíveis, grava uma linha por documento e termina. Rode a Bronze do EMSC pela segunda vez com o mesmo checkpoint. A saída esperada é `0 linhas novas`.
 4. Se o Databricks bloquear o USGS, o `landing_2025.zip` do professor pode ser extraído no volume `landing`, mantendo o caminho `terremotos/ano=2025/mes=MM.geojson`. Se o domínio do EMSC retornar `ConnectionError`, avise no grupo da turma conforme o guia.
@@ -56,7 +56,7 @@ DESCRIBE HISTORY sismos.bronze.emsc_raw;
 
 O notebook de evidências compara a Bronze com as contagens da extração por fonte e mês. As **24 verificações** passaram, cada uma com um arquivo e a contagem esperada. Os totais foram **29.312 eventos no USGS** e **79.492 no EMSC**. Na reexecução do EMSC, a carga retornou **0 linhas novas** e a tabela permaneceu na **versão 2**.
 
-[Notebook de evidências](../notebooks/evidencias_desafio_02.py) · [Entrega do Desafio 2](https://github.com/ckoliveiraa/lakehouse-sismico/issues/3)
+[Notebook de evidências](../src/evidencias_desafio_02.py) · [Entrega do Desafio 2](https://github.com/ckoliveiraa/lakehouse-sismico/issues/3)
 
 ### 1. Contagens mensais de USGS e EMSC
 

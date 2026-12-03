@@ -1,6 +1,6 @@
 # Validação da camada Gold
 
-Execução de 28/11/2026 no Databricks, sobre os eventos de 2025 classificados como `earthquake` na Silver. [Notebook SQL](../notebooks/05_gold_desafio.sql) · [Execução no Databricks](https://dbc-45143533-298c.cloud.databricks.com/editor/notebooks/2225713549787712?o=7474645586750804)
+Execução de 28/11/2026 no Databricks, sobre os eventos de 2025 classificados como `earthquake` na Silver. [Notebook SQL](../src/05_gold_desafio.sql) · [Execução no Databricks](https://dbc-45143533-298c.cloud.databricks.com/editor/notebooks/2225713549787712?o=7474645586750804)
 
 ## Distribuição por magnitude
 

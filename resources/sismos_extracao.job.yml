@@ -1,0 +1,24 @@
+resources:
+  jobs:
+    sismos_extracao_landing:
+      name: "Extração Sismos (USGS e EMSC)"
+      description: "Baixa os arquivos mensais de 2025 das APIs do USGS e do EMSC para o volume landing."
+      performance_target: STANDARD
+      max_concurrent_runs: 1
+
+      tasks:
+        - task_key: extract_usgs
+          notebook_task:
+            notebook_path: ../src/01_extract_usgs_landing.py
+            source: WORKSPACE
+            base_parameters:
+              fonte: usgs
+              ano: ${var.ano}
+
+        - task_key: extract_emsc
+          notebook_task:
+            notebook_path: ../src/01_extract_usgs_landing.py
+            source: WORKSPACE
+            base_parameters:
+              fonte: emsc
+              ano: ${var.ano}

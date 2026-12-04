@@ -1,6 +1,6 @@
 # Global Seismic Analytics Lakehouse
 
-Projeto da trilha de Engenharia de Dados Pleno da EmpregaDados. O pipeline consulta os catálogos sísmicos do USGS e do EMSC, carrega e trata os dados no Databricks Free Edition seguindo as camadas Bronze, Silver e Gold e orquestra tudo com Databricks Asset Bundles (DABs).
+Projeto da trilha de Engenharia de Dados Pleno da EmpregaDados. O pipeline consulta os catálogos sísmicos do USGS e do EMSC, carrega e trata os dados no Databricks Free Edition seguindo as camadas Bronze, Silver e Gold e orquestra tudo em um único job parametrizável via Databricks Asset Bundles (DABs).
 
 O recorte analisado cobre janeiro a dezembro de 2025, com magnitude mínima de 2,5.
 
@@ -42,17 +42,16 @@ flowchart LR
 
 ### Como os dados passam pelas camadas
 
-- **Landing:** a extração consulta cada mês em UTC e compara o total retornado por `/count` com o número de eventos em `features`. Só grava o arquivo quando as contagens batem.
-- **Bronze:** o Auto Loader lê os arquivos mensais e grava em `sismos.bronze.terremotos_raw` e `sismos.bronze.emsc_raw` (uma linha por mês, preservando o array `features`). Cada fonte tem seu próprio checkpoint.
-- **Silver:** normaliza os dois contratos em `sismos.silver.eventos`, com grão de um evento por catálogo identificado por `(fonte, id)`. O `MERGE` insere registros novos e aplica apenas revisões mais recentes, mantendo o histórico no Change Data Feed.
-- **Gold:** filtra os eventos do tipo `earthquake` e gera três tabelas analíticas: `terremotos_por_mes`, `terremotos_por_magnitude` e `terremotos_por_regiao`.
+- **Landing e Bronze:** o notebook [src/02_bronze_ingestao.py](src/02_bronze_ingestao.py) recebe `fonte`, `ano` e `extrair`. Quando `extrair = sim`, consulta cada mês em UTC, valida o total com `/count` e grava na Landing. Em seguida, o Auto Loader carrega `sismos.bronze.terremotos_raw` e `sismos.bronze.emsc_raw` (uma linha por mês, preservando o array `features`), com checkpoint dedicado por fonte.
+- **Silver:** [src/03_silver_merge_events.py](src/03_silver_merge_events.py) normaliza os dois contratos em `sismos.silver.eventos`, com grão de um evento por catálogo identificado por `(fonte, id)`. O `MERGE` insere registros novos e aplica apenas revisões mais recentes, mantendo o histórico no Change Data Feed. No job, `silver_emsc` espera `silver_usgs` para evitar `ConcurrentAppendException`.
+- **Gold:** [src/04_gold_seismic_risk_marts.sql](src/04_gold_seismic_risk_marts.sql) filtra os eventos do tipo `earthquake`, recria as três tabelas (`terremotos_por_mes`, `terremotos_por_magnitude` e `terremotos_por_regiao`) e executa a conferência conjunta contra a Silver.
 
 ## Tecnologias usadas
 
 | Tecnologia | Uso no projeto |
 |---|---|
-| Databricks Free Edition | Execução dos notebooks, consultas SQL e jobs em compute serverless. |
-| Databricks Asset Bundles | Configuração do projeto em `databricks.yml` e definição dos jobs em `resources/`. |
+| Databricks Free Edition | Execução dos notebooks, consultas SQL e job em compute serverless. |
+| Databricks Asset Bundles | Configuração portável em `databricks.yml` e definição do job em `resources/`. |
 | Python e Requests | Consumo das APIs FDSN, conferência das contagens e gravação dos arquivos mensais. |
 | Unity Catalog e Volumes | Organização do catálogo `sismos`, da Landing e dos checkpoints. |
 | Auto Loader e Spark | Leitura incremental dos arquivos e normalização dos catálogos. |
@@ -81,56 +80,58 @@ A distribuição por magnitude, o ranking de regiões M5+ e a reconciliação co
 
 ### Job orquestrado via DAB (03/12/2026)
 
-O bundle foi validado com `databricks bundle validate --strict`, implantado no target `dev` e executado ponta a ponta em compute serverless pelo job `sismos_lakehouse_pipeline` (duração total: 5 min 14 s):
+O bundle foi validado com `databricks bundle validate --strict`, implantado no target `dev` e executado em compute serverless pelo job `pipeline_terremotos` com `--params ano=2025,extrair=nao` (duração total: 5 min 14 s):
 
-| Tarefa | Etapa | Status |
-|---|---|---|
-| `bronze_usgs` | Carga incremental Auto Loader (USGS) | SUCCESS |
-| `bronze_emsc` | Carga incremental Auto Loader (EMSC) | SUCCESS |
-| `silver_usgs` | Normalização e `MERGE` (USGS) | SUCCESS |
-| `silver_emsc` | Normalização e `MERGE` (EMSC) | SUCCESS |
-| `gold_mensal` | Agregação mensal (`terremotos_por_mes`) | SUCCESS |
-| `gold_desafio` | Agregações de magnitude, região e reconciliação | SUCCESS |
+| Tarefa | Etapa | Dependência | Status |
+|---|---|---|---|
+| `bronze_usgs` | Ingestão e Auto Loader (USGS) | nenhuma | SUCCESS |
+| `bronze_emsc` | Ingestão e Auto Loader (EMSC) | nenhuma | SUCCESS |
+| `silver_usgs` | Normalização e `MERGE` (USGS) | `bronze_usgs` | SUCCESS |
+| `silver_emsc` | Normalização e `MERGE` (EMSC) | `bronze_emsc`, `silver_usgs` | SUCCESS |
+| `gold` | Três tabelas Gold e conferência | `silver_emsc` | SUCCESS |
 
 ## Estrutura do repositório
 
 ```text
 global-seismic-analytics-lakehouse/
-├── databricks.yml                      # Configuração do bundle, variáveis e target dev
-├── resources/                          # Jobs do Lakeflow em YAML
-│   ├── sismos_extracao.job.yml         # Extração mensal das APIs para o volume landing
-│   └── sismos_pipeline.job.yml         # Pipeline Bronze, Silver e Gold
-├── src/                                # Notebooks Python e SQL do projeto
+├── databricks.yml                      # Configuração portável do bundle e target dev
+├── resources/
+│   └── sismos_pipeline.job.yml         # Job pipeline_terremotos (5 tasks, parâmetros ano e extrair)
+├── src/
 │   ├── 00_setup_and_delta_fundamentals.sql
 │   ├── 00_validate_usgs_api.py
 │   ├── 01_extract_usgs_landing.py
 │   ├── 02_bronze_autoloader.py
-│   ├── 03_silver_merge_events.py
-│   ├── 04_gold_seismic_risk_marts.sql
+│   ├── 02_bronze_ingestao.py           # Ingestão unificada (fonte, ano, extrair) usada no Job
+│   ├── 03_silver_merge_events.py       # Normalização e MERGE com Change Data Feed
+│   ├── 04_gold_seismic_risk_marts.sql  # Gold completa (mês, magnitude, região e conferência)
 │   ├── 05_gold_desafio.sql
 │   ├── evidencias_desafio_02.py
 │   └── ingestao_inicial_usgs.ipynb
-└── docs/                               # Guias e registros de validação
+└── docs/
     ├── parte_1_ingestao_bronze.md
     └── validacao_gold.md
 ```
 
 ## Como rodar
 
-1. Autentique no workspace usando OAuth e o perfil `dev`:
+1. Autentique no workspace usando OAuth e um perfil local (por exemplo `dev`):
    ```bash
    databricks auth login --host https://<seu-workspace>.cloud.databricks.com --profile dev
    ```
 2. Crie o catálogo, os schemas e os volumes com a parte 2 do [SQL de configuração do Unity Catalog](src/00_setup_and_delta_fundamentals.sql).
 3. Valide e suba o bundle para o workspace:
    ```bash
-   databricks bundle validate --strict -t dev --profile dev
-   databricks bundle deploy -t dev --profile dev
+   databricks bundle validate --strict -p dev
+   databricks bundle deploy -p dev
    ```
-4. Rode os jobs pelo CLI ou pela aba de Jobs no Databricks:
+4. Rode o job pelo CLI (ou pela aba de Jobs no Databricks), alterando `ano` e `extrair` quando precisar sem editar código nem YAML:
    ```bash
-   databricks bundle run sismos_extracao_landing -t dev --profile dev
-   databricks bundle run sismos_lakehouse_pipeline -t dev --profile dev
+   # Reprocessar com os arquivos já salvos na Landing (padrão do Job)
+   databricks bundle run pipeline_terremotos -p dev
+
+   # Baixar e carregar um ano específico direto das APIs
+   databricks bundle run pipeline_terremotos -p dev --params ano=2025,extrair=sim
    ```
 
 Para rodar os notebooks manualmente ou conferir os prints da execução, veja [docs/parte_1_ingestao_bronze.md](docs/parte_1_ingestao_bronze.md) e [docs/validacao_gold.md](docs/validacao_gold.md).

@@ -1,32 +1,65 @@
 # Global Seismic Analytics Lakehouse
 
-## Sobre o projeto
+Projeto da trilha de Engenharia de Dados Pleno da EmpregaDados. O pipeline consulta os catálogos sísmicos do USGS e do EMSC, carrega e trata os dados no Databricks Free Edition seguindo as camadas Bronze, Silver e Gold e orquestra tudo com Databricks Asset Bundles (DABs).
 
-Projeto da trilha de Engenharia de Dados Pleno da EmpregaDados. O pipeline consulta os catálogos sísmicos do USGS e do EMSC, carrega os dados no Databricks Free Edition seguindo as camadas Bronze, Silver e Gold e organiza os jobs do projeto com Databricks Asset Bundles (DABs). O recorte usado no projeto vai de janeiro a dezembro de 2025, com magnitude mínima de 2,5.
+O recorte analisado cobre janeiro a dezembro de 2025, com magnitude mínima de 2,5.
+
+## Arquitetura do pipeline
+
+```mermaid
+flowchart LR
+    subgraph APIs
+        A1[USGS FDSN]
+        A2[EMSC SeismicPortal]
+    end
+
+    subgraph Landing[Unity Catalog Volume]
+        L1[landing/terremotos]
+        L2[landing/emsc]
+    end
+
+    subgraph Bronze[sismos.bronze]
+        B1[terremotos_raw]
+        B2[emsc_raw]
+    end
+
+    subgraph Silver[sismos.silver]
+        S1[eventos]
+    end
+
+    subgraph Gold[sismos.gold]
+        G1[terremotos_por_mes]
+        G2[terremotos_por_magnitude]
+        G3[terremotos_por_regiao]
+    end
+
+    A1 --> L1 --> B1 --> S1
+    A2 --> L2 --> B2 --> S1
+    S1 --> G1
+    S1 --> G2
+    S1 --> G3
+```
+
+### Como os dados passam pelas camadas
+
+- **Landing:** a extração consulta cada mês em UTC e compara o total retornado por `/count` com o número de eventos em `features`. Só grava o arquivo quando as contagens batem.
+- **Bronze:** o Auto Loader lê os arquivos mensais e grava em `sismos.bronze.terremotos_raw` e `sismos.bronze.emsc_raw` (uma linha por mês, preservando o array `features`). Cada fonte tem seu próprio checkpoint.
+- **Silver:** normaliza os dois contratos em `sismos.silver.eventos`, com grão de um evento por catálogo identificado por `(fonte, id)`. O `MERGE` insere registros novos e aplica apenas revisões mais recentes, mantendo o histórico no Change Data Feed.
+- **Gold:** filtra os eventos do tipo `earthquake` e gera três tabelas analíticas: `terremotos_por_mes`, `terremotos_por_magnitude` e `terremotos_por_regiao`.
 
 ## Tecnologias usadas
 
 | Tecnologia | Uso no projeto |
 |---|---|
 | Databricks Free Edition | Execução dos notebooks, consultas SQL e jobs em compute serverless. |
-| Databricks Asset Bundles | Configuração do projeto em `databricks.yml` e dos jobs em `resources/`. |
+| Databricks Asset Bundles | Configuração do projeto em `databricks.yml` e definição dos jobs em `resources/`. |
 | Python e Requests | Consumo das APIs FDSN, conferência das contagens e gravação dos arquivos mensais. |
 | Unity Catalog e Volumes | Organização do catálogo `sismos`, da Landing e dos checkpoints. |
 | Auto Loader e Spark | Leitura incremental dos arquivos e normalização dos catálogos. |
 | Delta Lake | Persistência das tabelas, `MERGE` na Silver e histórico com Change Data Feed. |
 | SQL | Tabelas da Gold, comparações mensais e conferências entre camadas. |
 
-## Como o pipeline funciona
-
-A extração consulta cada mês em UTC e compara o total informado por `/count` com o número de eventos em `features`. Quando as contagens batem, a resposta da API é gravada na Landing, na pasta da fonte.
-
-O Auto Loader lê os arquivos mensais e grava em `sismos.bronze.terremotos_raw` ou `sismos.bronze.emsc_raw`. Cada linha da Bronze representa um arquivo mensal inteiro e preserva seu array `features`. Cada tabela tem seu próprio checkpoint para retomar a carga a partir dos arquivos já processados.
-
-A Silver normaliza os dois catálogos em `sismos.silver.eventos`. O grão é um evento por catálogo, identificado por `(fonte, id)`. O `MERGE` insere eventos novos e aplica revisões mais recentes, mantendo o histórico de alterações no Change Data Feed.
-
-A Gold filtra os eventos do tipo `earthquake` e gera três tabelas: `sismos.gold.terremotos_por_mes`, `sismos.gold.terremotos_por_magnitude` e `sismos.gold.terremotos_por_regiao`.
-
-## Resultados executados no Databricks
+## Resultados validados no Databricks
 
 ### Bronze (20/11/2026)
 
@@ -44,17 +77,30 @@ Nos 24 pares de fonte e mês, a Bronze tinha um arquivo e a mesma contagem de ev
 | USGS | 29.069 | 29.069 | 29.069 | 29.069 | OK |
 | EMSC | 79.378 | 79.378 | 79.378 | 79.378 | OK |
 
-As tabelas de distribuição por magnitude, ranking de regiões M5+ e reconciliação completa estão em [docs/validacao_gold.md](docs/validacao_gold.md).
+A distribuição por magnitude, o ranking de regiões M5+ e a reconciliação completa estão em [docs/validacao_gold.md](docs/validacao_gold.md).
+
+### Job orquestrado via DAB (03/12/2026)
+
+O bundle foi validado com `databricks bundle validate --strict`, implantado no target `dev` e executado ponta a ponta em compute serverless pelo job `sismos_lakehouse_pipeline` (duração total: 5 min 14 s):
+
+| Tarefa | Etapa | Status |
+|---|---|---|
+| `bronze_usgs` | Carga incremental Auto Loader (USGS) | SUCCESS |
+| `bronze_emsc` | Carga incremental Auto Loader (EMSC) | SUCCESS |
+| `silver_usgs` | Normalização e `MERGE` (USGS) | SUCCESS |
+| `silver_emsc` | Normalização e `MERGE` (EMSC) | SUCCESS |
+| `gold_mensal` | Agregação mensal (`terremotos_por_mes`) | SUCCESS |
+| `gold_desafio` | Agregações de magnitude, região e reconciliação | SUCCESS |
 
 ## Estrutura do repositório
 
 ```text
 global-seismic-analytics-lakehouse/
-├── databricks.yml
-├── resources/
-│   ├── sismos_extracao.job.yml
-│   └── sismos_pipeline.job.yml
-├── src/
+├── databricks.yml                      # Configuração do bundle, variáveis e target dev
+├── resources/                          # Jobs do Lakeflow em YAML
+│   ├── sismos_extracao.job.yml         # Extração mensal das APIs para o volume landing
+│   └── sismos_pipeline.job.yml         # Pipeline Bronze, Silver e Gold
+├── src/                                # Notebooks Python e SQL do projeto
 │   ├── 00_setup_and_delta_fundamentals.sql
 │   ├── 00_validate_usgs_api.py
 │   ├── 01_extract_usgs_landing.py
@@ -64,7 +110,7 @@ global-seismic-analytics-lakehouse/
 │   ├── 05_gold_desafio.sql
 │   ├── evidencias_desafio_02.py
 │   └── ingestao_inicial_usgs.ipynb
-└── docs/
+└── docs/                               # Guias e registros de validação
     ├── parte_1_ingestao_bronze.md
     └── validacao_gold.md
 ```

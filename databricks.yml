@@ -4,18 +4,7 @@ bundle:
 include:
   - resources/*.yml
 
-variables:
-  catalog:
-    description: Catálogo do projeto no Unity Catalog
-    default: sismos
-  ano:
-    description: Ano usado na extração dos catálogos sísmicos
-    default: "2025"
-
 targets:
   dev:
     mode: development
     default: true
-    workspace:
-      profile: dev
-      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

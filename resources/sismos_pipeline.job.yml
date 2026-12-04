@@ -1,22 +1,28 @@
 resources:
   jobs:
-    sismos_lakehouse_pipeline:
-      name: "Pipeline Sismos (Bronze, Silver e Gold)"
-      description: "Executa a carga da Bronze, a normalização na Silver e as tabelas da Gold para USGS e EMSC."
+    pipeline_terremotos:
+      name: "pipeline_terremotos"
+      description: "Orquestra as camadas Bronze, Silver e Gold dos catálogos sísmicos USGS e EMSC."
       performance_target: STANDARD
       max_concurrent_runs: 1
+
+      parameters:
+        - name: ano
+          default: "2025"
+        - name: extrair
+          default: "nao"
 
       tasks:
         - task_key: bronze_usgs
           notebook_task:
-            notebook_path: ../src/02_bronze_autoloader.py
+            notebook_path: ../src/02_bronze_ingestao.py
             source: WORKSPACE
             base_parameters:
               fonte: usgs
 
         - task_key: bronze_emsc
           notebook_task:
-            notebook_path: ../src/02_bronze_autoloader.py
+            notebook_path: ../src/02_bronze_ingestao.py
             source: WORKSPACE
             base_parameters:
               fonte: emsc
@@ -31,6 +37,8 @@ resources:
               fonte: usgs
               simular_revisao: nao
 
+        # As duas fontes fazem MERGE na mesma tabela (sismos.silver.eventos):
+        # rodar uma de cada vez evita ConcurrentAppendException no Delta.
         - task_key: silver_emsc
           depends_on:
             - task_key: bronze_emsc
@@ -42,16 +50,9 @@ resources:
               fonte: emsc
               simular_revisao: nao
 
-        - task_key: gold_mensal
+        - task_key: gold
           depends_on:
             - task_key: silver_emsc
           notebook_task:
             notebook_path: ../src/04_gold_seismic_risk_marts.sql
-            source: WORKSPACE
-
-        - task_key: gold_desafio
-          depends_on:
-            - task_key: gold_mensal
-          notebook_task:
-            notebook_path: ../src/05_gold_desafio.sql
             source: WORKSPACE

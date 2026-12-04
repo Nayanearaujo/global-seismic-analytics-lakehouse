@@ -142,18 +142,6 @@ Para rodar os notebooks manualmente ou conferir os prints da execução, veja [d
 - [EMSC SeismicPortal, CC BY 4.0](https://seismicportal.eu/fdsn-wsevent.html)
 - [Guia da Aula 2](https://ckoliveiraa.github.io/lakehouse-sismico/aula-2.html)
 
-## Padrão de commits
-
-Use `tipo(escopo): descrição curta`, em português, com um verbo no presente. Mantenha uma mudança por commit. Por exemplo, `fix(bronze): corrige a leitura dos arquivos mensais`.
-
-| Tipo | Uso |
-|---|---|
-| `feat` | Nova funcionalidade |
-| `fix` | Correção de comportamento |
-| `docs` | Documentação |
-| `test` | Testes |
-| `chore` | Manutenção do repositório |
-
 ## Autora
 
 [Nayane Oliveira](https://github.com/Nayanearaujo)
